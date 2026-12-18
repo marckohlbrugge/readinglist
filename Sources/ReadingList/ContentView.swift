@@ -23,6 +23,7 @@ struct ContentView: View {
         } detail: {
             previewView
         }
+        .focusedSceneValue(\.selectedItemURL, viewModel.selectedItem?.url)
         .onChange(of: smartFolderStore.customFolders) {
             viewModel.smartFoldersDidChange()
         }
@@ -367,6 +368,12 @@ struct ContentView: View {
             openURL(item.url)
         } label: {
             Label("Open in Safari", systemImage: "safari")
+        }
+
+        Button {
+            openURLInBackground(item.url)
+        } label: {
+            Label("Open in Safari in Background", systemImage: "safari")
         }
 
         Button {

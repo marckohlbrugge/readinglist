@@ -42,6 +42,7 @@ struct ReadingListApp: App {
                     .disabled(!appUpdater.canCheckForUpdates)
                 }
             #endif
+            OpenInBackgroundCommands()
             CommandGroup(after: .textEditing) {
                 Button("Find...") {
                     ToolbarSearchFieldFocus.focusInActiveWindow()
