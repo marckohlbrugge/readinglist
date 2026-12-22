@@ -19,16 +19,7 @@ struct WebPreviewView: NSViewRepresentable {
     }
 
     func makeNSView(context: Context) -> WKWebView {
-        let configuration = WKWebViewConfiguration()
-        configuration.defaultWebpagePreferences.preferredContentMode = .recommended
-        context.coordinator.install(in: configuration.userContentController)
-
-        let view = WKWebView(frame: .zero, configuration: configuration)
-        view.setValue(false, forKey: "drawsBackground")
-        view.uiDelegate = context.coordinator
-        view.navigationDelegate = context.coordinator
-        context.coordinator.webView = view
-        return view
+        context.coordinator.makeWebView()
     }
 
     func updateNSView(_: WKWebView, context: Context) {
@@ -57,6 +48,7 @@ struct WebPreviewView: NSViewRepresentable {
                 return null;
             }
             return JSON.stringify({
+                url: document.URL,
                 title: article.title,
                 byline: article.byline,
                 siteName: article.siteName,
@@ -70,6 +62,7 @@ struct WebPreviewView: NSViewRepresentable {
         window.webkit.messageHandlers.\(documentReadyMessage).postMessage(null);
         """
 
+        var openExternally: (URL) -> Void = { NSWorkspace.shared.open($0) }
         weak var webView: WKWebView?
         var onReaderStateChange: (ReaderModeState) -> Void = { _ in }
 
@@ -78,6 +71,9 @@ struct WebPreviewView: NSViewRepresentable {
         private var article: ReaderArticle?
         private var isArticleUnavailable = false
         private var isShowingArticle = false
+        /// False while the article is loading: until it commits, the original
+        /// page is still there and its scripts still run.
+        private var isArticleCommitted = false
         private var articleNavigation: WKNavigation?
         private var pageProgress = PageProgress.loading
         private var isExtracting = false
@@ -96,7 +92,20 @@ struct WebPreviewView: NSViewRepresentable {
             }
         }
 
-        func install(in userContentController: WKUserContentController) {
+        func makeWebView(configuration: WKWebViewConfiguration = WKWebViewConfiguration()) -> WKWebView {
+            configuration.defaultWebpagePreferences.preferredContentMode = .recommended
+            configuration.preferences.javaScriptCanOpenWindowsAutomatically = false
+            install(in: configuration.userContentController)
+
+            let view = WKWebView(frame: .zero, configuration: configuration)
+            view.setValue(false, forKey: "drawsBackground")
+            view.uiDelegate = self
+            view.navigationDelegate = self
+            webView = view
+            return view
+        }
+
+        private func install(in userContentController: WKUserContentController) {
             userContentController.addUserScript(
                 WKUserScript(
                     source: Self.userScriptSource,
@@ -149,19 +158,21 @@ struct WebPreviewView: NSViewRepresentable {
             loadGeneration += 1
             isExtracting = false
             isShowingArticle = false
+            isArticleCommitted = false
             articleNavigation = nil
             pageProgress = .loading
             webView.load(URLRequest(url: url))
         }
 
         private func showArticle(_ article: ReaderArticle) {
-            guard let webView, let url else {
+            guard let webView else {
                 return
             }
 
             isShowingArticle = true
+            isArticleCommitted = false
             readerState = .showing
-            articleNavigation = webView.loadHTMLString(article.html(), baseURL: url)
+            articleNavigation = webView.loadHTMLString(article.html(), baseURL: article.url)
         }
 
         /// Extracts once the DOM is ready, and again after the page finishes
@@ -229,7 +240,7 @@ struct WebPreviewView: NSViewRepresentable {
         }
 
         private func isLinkWithinArticle(_ target: URL) -> Bool {
-            guard let url, target.fragment != nil else {
+            guard let url = article?.url, target.fragment != nil else {
                 return false
             }
             var targetComponents = URLComponents(url: target, resolvingAgainstBaseURL: true)
@@ -237,6 +248,18 @@ struct WebPreviewView: NSViewRepresentable {
             targetComponents?.fragment = nil
             articleComponents?.fragment = nil
             return targetComponents == articleComponents
+        }
+
+        /// Pages choose their links, so only hand over the kinds a reader expects.
+        /// Any other scheme would start whichever app is registered for it.
+        private func openLinkExternally(_ target: URL) {
+            guard isArticleCommitted,
+                  let scheme = target.scheme?.lowercased(),
+                  ["http", "https", "mailto"].contains(scheme)
+            else {
+                return
+            }
+            openExternally(target)
         }
 
         // MARK: WKScriptMessageHandler
@@ -272,7 +295,7 @@ struct WebPreviewView: NSViewRepresentable {
                let target = navigationAction.request.url,
                !isLinkWithinArticle(target)
             {
-                NSWorkspace.shared.open(target)
+                openLinkExternally(target)
                 decisionHandler(.cancel, preferences)
                 return
             }
@@ -289,7 +312,11 @@ struct WebPreviewView: NSViewRepresentable {
         }
 
         func webView(_: WKWebView, didCommit navigation: WKNavigation!) {
-            guard !isArticleNavigation(navigation), !isShowingArticle else {
+            if isArticleNavigation(navigation) {
+                isArticleCommitted = true
+                return
+            }
+            guard !isShowingArticle else {
                 return
             }
             pageProgress = .committed
@@ -331,16 +358,20 @@ struct WebPreviewView: NSViewRepresentable {
         // MARK: WKUIDelegate
 
         // Loads links that ask for a new window (target="_blank") in the same
-        // preview instead of silently dropping them.
+        // preview instead of silently dropping them. Embedded frames only get
+        // this for links, so an ad can't swap out the page with window.open.
         func webView(
             _ webView: WKWebView,
             createWebViewWith _: WKWebViewConfiguration,
             for navigationAction: WKNavigationAction,
             windowFeatures _: WKWindowFeatures
         ) -> WKWebView? {
-            if navigationAction.targetFrame == nil, let url = navigationAction.request.url {
+            if navigationAction.targetFrame == nil,
+               navigationAction.sourceFrame.isMainFrame || navigationAction.navigationType == .linkActivated,
+               let url = navigationAction.request.url
+            {
                 if isShowingArticle {
-                    NSWorkspace.shared.open(url)
+                    openLinkExternally(url)
                 } else {
                     webView.load(URLRequest(url: url))
                 }

@@ -3,6 +3,9 @@ import Foundation
 /// An article extracted from a web page by Readability, rendered as a
 /// distraction-free page for reader mode.
 struct ReaderArticle: Decodable, Equatable, Sendable {
+    /// The page the article came from, which isn't the saved link after a
+    /// redirect or after following a link in the preview.
+    var url: URL?
     var title: String?
     var byline: String?
     var siteName: String?
@@ -20,6 +23,7 @@ struct ReaderArticle: Decodable, Equatable, Sendable {
     }
 
     init(
+        url: URL? = nil,
         title: String? = nil,
         byline: String? = nil,
         siteName: String? = nil,
@@ -28,6 +32,7 @@ struct ReaderArticle: Decodable, Equatable, Sendable {
         lang: String? = nil,
         dir: String? = nil
     ) {
+        self.url = url
         self.title = title
         self.byline = byline
         self.siteName = siteName
@@ -76,7 +81,7 @@ struct ReaderArticle: Decodable, Equatable, Sendable {
         <head>
         <meta charset="utf-8">
         <meta name="viewport" content="width=device-width, initial-scale=1">
-        <meta http-equiv="Content-Security-Policy" content="script-src 'none'">
+        <meta http-equiv="Content-Security-Policy" content="\(Self.contentSecurityPolicy)">
         <style>\(Self.stylesheet)</style>
         </head>
         <body>
@@ -90,17 +95,29 @@ struct ReaderArticle: Decodable, Equatable, Sendable {
         """
     }
 
+    /// Readability keeps an embed when any attribute mentions a video site, so
+    /// the policy has to check where frames really load from.
+    private static let contentSecurityPolicy = """
+    script-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'; \
+    frame-src https://www.youtube.com https://youtube.com https://www.youtube-nocookie.com \
+    https://player.vimeo.com https://www.dailymotion.com https://geo.dailymotion.com \
+    https://player.twitch.tv https://player.bilibili.com https://live.bilibili.com \
+    https://v.qq.com https://archive.org https://upload.wikimedia.org
+    """
+
+    /// Compares scalars, not characters: a quote followed by a combining mark
+    /// is a single character that doesn't equal a quote.
     static func escape(_ text: String) -> String {
         var escaped = ""
-        escaped.reserveCapacity(text.count)
-        for character in text {
-            switch character {
+        escaped.reserveCapacity(text.utf8.count)
+        for scalar in text.unicodeScalars {
+            switch scalar {
             case "&": escaped += "&amp;"
             case "<": escaped += "&lt;"
             case ">": escaped += "&gt;"
             case "\"": escaped += "&quot;"
             case "'": escaped += "&#39;"
-            default: escaped.append(character)
+            default: escaped.unicodeScalars.append(scalar)
             }
         }
         return escaped
