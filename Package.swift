@@ -20,7 +20,7 @@ let package = Package(
     ],
     dependencies: [
         .package(url: "https://github.com/kean/Nuke.git", from: "12.9.0"),
-        .package(url: "https://github.com/sparkle-project/Sparkle.git", from: "2.10.1"),
+        .package(url: "https://github.com/sparkle-project/Sparkle.git", from: "2.11.0"),
     ],
     targets: [
         .executableTarget(
